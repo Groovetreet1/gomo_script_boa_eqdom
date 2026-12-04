@@ -1458,7 +1458,7 @@ def _choisir_meilleur_telephone(valeur):
 def formater_telephone_agence(valeur):
     return _choisir_meilleur_telephone(valeur)
 
-def traiter_fichier_agence(df, nom_agence, format_date='FR', code_base_intermediaire=None, mois_courant=None, annee_courante=None, force_regenerer_tous=False):
+def traiter_fichier_agence(df, nom_agence, format_date='FR', code_base_intermediaire=None, mois_courant=None, annee_courante=None, force_regenerer_tous=False, remplacer_prefixe=None):
     # Conserver df original pour extraction si besoin (deja fait en amont)
     df.columns = [nettoyer_colonne_agence(c) for c in df.columns]
     df = df.rename(columns={k: v for k, v in ALIASES_COLONNES.items() if k in df.columns})
@@ -1475,7 +1475,7 @@ def traiter_fichier_agence(df, nom_agence, format_date='FR', code_base_intermedi
             _base_intermediaire = _mm_code
     except:
         pass
-    _force_effectif = bool(force_regenerer_tous or _mismatch_auto)
+    _force_effectif = bool(force_regenerer_tous or _mismatch_auto) and not remplacer_prefixe
     if _force_effectif and not _base_intermediaire:
         try:
             _num2c_loc = get_mapping_numero_vers_code()
@@ -1575,6 +1575,26 @@ def traiter_fichier_agence(df, nom_agence, format_date='FR', code_base_intermedi
             # CIN / Nom/Raison sociale / Usage / autres : vide -> NA
             df[col] = df[col].apply(lambda x: "NA" if pd.isna(x) or str(x).strip() == "" else x)
     df = df.reindex(columns=MODELE_COLONNES)
+
+    # Mapping ancien -> nouveau : changer UNIQUEMENT les 4 premiers chiffres
+    # (ex: 673571526001279 avec 6735 -> 6701 devient 670171526001279).
+    if remplacer_prefixe:
+        try:
+            _ancien_prefixe = re.sub(r"\D", "", str(remplacer_prefixe[0] or ""))[:4]
+            _nouveau_prefixe = re.sub(r"\D", "", str(remplacer_prefixe[1] or ""))[:4]
+            if len(_ancien_prefixe) == 4 and len(_nouveau_prefixe) == 4:
+                def _changer_prefixe_police(valeur):
+                    try:
+                        chaine = "" if pd.isna(valeur) else re.sub(r"\D", "", str(valeur))
+                    except Exception:
+                        chaine = re.sub(r"\D", "", str(valeur or ""))
+                    if chaine.startswith(_ancien_prefixe) and len(chaine) > 4:
+                        return f"{_nouveau_prefixe}{chaine[4:]}"
+                    return valeur
+                df["N° Police"] = df["N° Police"].apply(_changer_prefixe_police)
+        except Exception:
+            pass
+
     # === N° Police : conserver si déjà correct, régénérer seulement si scientifique/vide/NA (sans doublons) ===
     # Si force_regenerer_tous (cas double code ancien+nouveau) : tout régénérer à partir de 0 (00001)
     if code_base_intermediaire is not None:
@@ -3606,10 +3626,10 @@ def verifier_mapping_codes_agence(df):
     """
     mapping = get_mapping_codes_agence()
     if not mapping:
-        return "aucun", None, ""
+        return "aucun", None, "", None
     codes = codes_detectes_dans_df(df)
     if not codes:
-        return "aucun", None, ""
+        return "aucun", None, "", None
     for ancien, nouveau in mapping.items():
         present_ancien = ancien in codes
         present_nouveau = nouveau in codes
@@ -3619,6 +3639,7 @@ def verifier_mapping_codes_agence(df):
                 nouveau,
                 f"Codes ancien {ancien} et nouveau {nouveau} présents dans la liste "
                 "→ remplacement autorisé.",
+                ancien,
             )
         if present_ancien != present_nouveau:
             present = ancien if present_ancien else nouveau
@@ -3628,8 +3649,9 @@ def verifier_mapping_codes_agence(df):
                 None,
                 f"N° police non trouvé — code {present} présent mais "
                 f"{absent} absent de la liste : aucun remplacement appliqué.",
+                ancien,
             )
-    return "aucun", None, ""
+    return "aucun", None, "", None
 
 
 def app_traitement_agence():
@@ -4155,8 +4177,9 @@ def app_traitement_agence():
                 _mapping_statut = "aucun"
                 _mapping_code = None
                 _note_police = None
+                _ancien_code = None
                 try:
-                    _mapping_statut, _mapping_code, _note_police = verifier_mapping_codes_agence(df)
+                    _mapping_statut, _mapping_code, _note_police, _ancien_code = verifier_mapping_codes_agence(df)
                 except Exception:
                     pass
                 if _mapping_statut == "incomplet":
@@ -4167,6 +4190,7 @@ def app_traitement_agence():
                     _double_details = {
                         "source": "mapping-ancien-nouveau",
                         "note": _note_police or "",
+                        "ancien_code": _ancien_code or "",
                     }
 
                 if _double and _nouveau_code:
@@ -4301,17 +4325,45 @@ def app_traitement_agence():
                 if _is_double_auto:
                     _det = f.get('double_details', {}) or {}
                     _cols_txt = ', '.join(_det.get('colonnes_candidates', [])[:3])
-                    st.markdown(f"**📄 {f['nom_fichier']}** — *{f.get('nom_agence') or 'Agence non définie'}* — 🔀 Double code détecté (ancien+nouveau) [{_cols_txt}] → nouveau **{f.get('nouveau_code')}**, régénération totale dès 00001")
-                    f['code_base'] = f.get('nouveau_code')
-                    f['code_base_effectif'] = f.get('nouveau_code')
-                    f['nb_a_regenerer'] = len(f['df'])
-                    f['nb_deja_ok'] = 0
-                    f['force_regenerer'] = True
-                    _eff2 = f.get('code_base_effectif')
-                    if _eff2:
-                        _prev2 = generer_numeros_police(_eff2, min(2, len(f['df'])), mois_courant, annee_courante)
-                        st.code(" → ".join(_prev2) + (f" … +{len(f['df'])-2} autres (total {len(f['df'])})" if len(f['df'])>2 else ""), language=None)
-                        st.caption(f"Tout sera régénéré depuis {_eff2} (ancien effacé). Intermediaire et reste inchangés.")
+                    _source_mapping = str(_det.get('source', '')) == 'mapping-ancien-nouveau'
+                    _ancien_affiche = str(_det.get('ancien_code', '') or '')
+                    _nouveau_affiche = str(f.get('nouveau_code') or '')
+                    f['code_base'] = _nouveau_affiche
+                    f['code_base_effectif'] = _nouveau_affiche
+                    if _source_mapping and len(_ancien_affiche) == 4 and len(_nouveau_affiche) == 4:
+                        # Uniquement les 4 premiers chiffres changent
+                        f['prefixe_ancien'] = _ancien_affiche
+                        f['remplacer_prefixe'] = True
+                        f['nb_a_regenerer'] = _nb_invalid_auto
+                        f['nb_deja_ok'] = len(f['df']) - _nb_invalid_auto
+                        f['force_regenerer'] = False
+                        st.markdown(
+                            f"**📄 {f['nom_fichier']}** — *{f.get('nom_agence') or 'Agence non définie'}* "
+                            f"— 🔁 Mapping : **{_ancien_affiche} → {_nouveau_affiche}** "
+                            "sur les **4 premiers chiffres uniquement** (la suite du N° est conservée)."
+                        )
+                        try:
+                            _exemples = f['df'][_col_pol].dropna().head(2).tolist() if _col_pol is not None else []
+                            _apercus = []
+                            for _v in _exemples:
+                                _ch = re.sub(r"\D", "", str(_v))
+                                if _ch.startswith(_ancien_affiche) and len(_ch) > 4:
+                                    _apercus.append(f"{_ch} → {_nouveau_affiche}{_ch[4:]}")
+                            if _apercus:
+                                st.code(" | ".join(_apercus), language=None)
+                        except Exception:
+                            pass
+                        st.caption("Les N° scientifiques/vides restent régénérés normalement depuis le nouveau code.")
+                    else:
+                        st.markdown(f"**📄 {f['nom_fichier']}** — *{f.get('nom_agence') or 'Agence non définie'}* — 🔀 Double code détecté (ancien+nouveau) [{_cols_txt}] → nouveau **{f.get('nouveau_code')}**, régénération totale dès 00001")
+                        f['nb_a_regenerer'] = len(f['df'])
+                        f['nb_deja_ok'] = 0
+                        f['force_regenerer'] = True
+                        _eff2 = f.get('code_base_effectif')
+                        if _eff2:
+                            _prev2 = generer_numeros_police(_eff2, min(2, len(f['df'])), mois_courant, annee_courante)
+                            st.code(" → ".join(_prev2) + (f" … +{len(f['df'])-2} autres (total {len(f['df'])})" if len(f['df'])>2 else ""), language=None)
+                            st.caption(f"Tout sera régénéré depuis {_eff2} (ancien effacé). Intermediaire et reste inchangés.")
                 else:
                     # Automatique : si mapping jdid fih nouveau o mafihch 9dim → forcer total sans demander
                     _auto_force = False
@@ -4449,7 +4501,19 @@ def app_traitement_agence():
             for idx, f in enumerate(fichiers_info):
                 if f['df'] is not None and f['nom_agence'] and (f.get('nb_a_regenerer', 0) == 0 or f.get('code_base_effectif')):
                     try:
-                        df_traite = traiter_fichier_agence(f['df'].copy(), f['nom_agence'], f['format_date'], f['code_base_effectif'], _mois_c, _annee_c, bool(f.get('force_regenerer', False)))
+                        df_traite = traiter_fichier_agence(
+                            f['df'].copy(),
+                            f['nom_agence'],
+                            f['format_date'],
+                            f['code_base_effectif'],
+                            _mois_c,
+                            _annee_c,
+                            bool(f.get('force_regenerer', False)),
+                            remplacer_prefixe=(
+                                (f.get('prefixe_ancien'), f.get('nouveau_code'))
+                                if f.get('remplacer_prefixe') else None
+                            ),
+                        )
                         mois = detecter_mois_echeance_agence(f['df'], f['format_date'])
                         # Le nom de sortie garde le mois d'echeance detecte, mais le N° Police utilise mois/annee en cours
                         nom_sortie = f"RMA_{nettoyer_nom_fichier_agence(f['nom_agence'])}_{mois}.xlsx"

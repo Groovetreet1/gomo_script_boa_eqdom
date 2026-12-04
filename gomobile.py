@@ -3169,6 +3169,8 @@ def classifier_motif_rma(detail: str | None) -> str:
     # Règles spécifiques d'abord (le plus informatif gagne)
     if _contient("erreur lecture", "corrompu", "format de fichier non reconnu", "illisible", "ole"):
         return "Erreur de lecture / format fichier"
+    if _contient("n° police non trouv", "police non trouv", "police introuvable"):
+        return "N° police non trouvé"
     if _contient("doublon", "duplicate"):
         return "Doublon"
     if _contient("génération impossible", "generation impossible", "code base", "code_base"):
@@ -3306,7 +3308,10 @@ def construire_rapport_apres_traitement(
 
         manquantes = detecter_colonnes_manquantes_template_rma(f.get("df"))
         rejet_initial = str(f.get("raison_echec") or "").strip()
+        note_police = str(f.get("note_police") or "").strip()
         avertissements: list[str] = []
+        if note_police:
+            avertissements.append(note_police)
         if rejet_initial:
             avertissements.append(f"Rejet initial : {rejet_initial}")
         if manquantes:
@@ -3369,6 +3374,8 @@ def construire_rapport_apres_traitement(
                 detail += (
                     f" | Dates invalides ou manquantes : {qualite['dates_invalides']} valeur(s)"
                 )
+            if note_police and note_police not in detail:
+                detail += f" | {note_police}"
             statut = "REJET" if statut_brut else "SANS SORTIE"
             motif = classifier_motif_rma(detail)
 
@@ -3465,6 +3472,164 @@ def afficher_rapport_apres_traitement(
             use_container_width=True,
             key=f"{prefixe}_csv",
         )
+
+
+# Mapping officiel des codes agence : ancien -> nouveau (fichier les 2 codes agence.xlsx)
+CODES_AGENCE_ANCIEN_NOUVEAU_DEFAULT = [
+    {"ancien": '8059', "nouveau": '6725', "libelle": 'BGD JORF EL MELHA', "libelle_lie": 'ASSURANCES SADIK', "region": 'Rabat Tanger'},
+    {"ancien": '8058', "nouveau": '6704', "libelle": 'BGD AGADIR CENTRE', "libelle_lie": 'TIMITAR', "region": 'Grand Sud'},
+    {"ancien": '8049', "nouveau": '6707', "libelle": 'BGD AIN SEBAA EX BGD BELLE VUE', "libelle_lie": 'YOUR ASSURANCES', "region": 'Grand Casablanca'},
+    {"ancien": '8040', "nouveau": '6711', "libelle": 'BGD AIN TEKKI', "libelle_lie": 'ZGANI ASSURANCE', "region": 'Grand Sud'},
+    {"ancien": '8039', "nouveau": '6694', "libelle": 'BGD OURIKA', "libelle_lie": 'ASSURANCES LOUKMANE', "region": 'Grand Sud'},
+    {"ancien": '8032', "nouveau": '6723', "libelle": 'BGD ES-SEMARA', "libelle_lie": 'Assurance Lutas SARL', "region": 'Grand Sud'},
+    {"ancien": '8031', "nouveau": '6688', "libelle": 'BGD TINJDAD', "libelle_lie": 'ASSURANCES BELKASMI SARLAU', "region": 'Centre Oriental'},
+    {"ancien": '8030', "nouveau": '6724', "libelle": 'BGD BOUJDOUR', "libelle_lie": 'JOSSOUR ASSURANCES', "region": 'Grand Sud'},
+    {"ancien": '8029', "nouveau": '6701', "libelle": 'BGD EL BOROUJ', "libelle_lie": 'MONDIAL ASSURANCES ISSAM', "region": 'Grand Casablanca'},
+    {"ancien": '8028', "nouveau": '6735', "libelle": 'BGD Loudaya', "libelle_lie": 'ASSURANCE SOROUR LOUDAYA', "region": 'Grand Sud'},
+    {"ancien": '8020', "nouveau": '6720', "libelle": 'BGD AROUI', "libelle_lie": 'DERAYAH ASSURANCE & CONSEIL', "region": 'Centre Oriental'},
+    {"ancien": '8019', "nouveau": '6740', "libelle": 'BGD OULD ZIDOUH', "libelle_lie": 'ASSURANCE OULED BRAHIM', "region": 'Grand Sud'},
+    {"ancien": '8017', "nouveau": '6683', "libelle": 'BGD AIN HARROUDA', "libelle_lie": 'Luxora Assurance SARLAU', "region": 'Grand Casablanca'},
+    {"ancien": '8014', "nouveau": '6742', "libelle": 'BGD MOHAMMEDIA', "libelle_lie": 'Empreinte assurance SARLAU', "region": 'Grand Casablanca'},
+    {"ancien": '8007', "nouveau": '6721', "libelle": 'BGD MEDIONNA', "libelle_lie": 'ASSURANCE LA PERLE', "region": 'Grand Casablanca'},
+    {"ancien": '7995', "nouveau": '6690', "libelle": 'BGD CASABLANCA BOURGOGNE', "libelle_lie": 'MTB ASSURANCES', "region": 'Grand Casablanca'},
+    {"ancien": '7992', "nouveau": '6750', "libelle": 'BGD AGADIR HAY SALAM', "libelle_lie": 'ASSURANCES FOUNTY', "region": 'Grand Sud'},
+    {"ancien": '7991', "nouveau": '6705', "libelle": 'BGD T DEROUA', "libelle_lie": 'ATTARADI ASSURANCES SARLAU', "region": 'Grand Casablanca'},
+    {"ancien": '7990', "nouveau": '6703', "libelle": 'BGD BIR JDID', "libelle_lie": 'ASSURANCE MJAI', "region": 'Grand Casablanca'},
+    {"ancien": '7989', "nouveau": '6680', "libelle": 'BGD Tamansourt', "libelle_lie": 'ASSURANCE SOROUR SARLAU', "region": 'Grand Sud'},
+    {"ancien": '7986', "nouveau": '6749', "libelle": 'BGD LAQLIAA', "libelle_lie": 'IJIOUI ASSURANCES', "region": 'Grand Sud'},
+    {"ancien": '7985', "nouveau": '6691', "libelle": 'BGD ERFOUD', "libelle_lie": 'BARJI MULTISERVICES SARLAU', "region": 'Centre Oriental'},
+    {"ancien": '7982', "nouveau": '6702', "libelle": 'BGD HAD SOUALEM', "libelle_lie": 'ALOMRANE ASSURANCES SARLAU', "region": 'Grand Casablanca'},
+    {"ancien": '7979', "nouveau": '6719', "libelle": 'BGD DAKHLA', "libelle_lie": 'CMB ASSURANCES', "region": 'Grand Sud'},
+    {"ancien": '7977', "nouveau": '6709', "libelle": 'BGD AMIZMIZ', "libelle_lie": 'AMIZMIZ ASSURANCE', "region": 'Grand Sud'},
+    {"ancien": '7925', "nouveau": '6665', "libelle": 'BGD SIDI BIBI', "libelle_lie": 'GHOUDAIGUI ASSURANCE', "region": 'Grand Sud'},
+    {"ancien": '7924', "nouveau": '6684', "libelle": 'BGD SOCOMA', "libelle_lie": 'LES ASSURANCES UNIES', "region": 'Grand Sud'},
+    {"ancien": '7899', "nouveau": '6686', "libelle": 'BGD INEZGANE', "libelle_lie": 'ASSURANCE TONAROUZ SARL AU', "region": 'Grand Sud'},
+    {"ancien": '7872', "nouveau": '6710', "libelle": 'BGD FARKHANA', "libelle_lie": 'ASSURANCES KOUBAA MORAD', "region": 'Centre Oriental'},
+    {"ancien": '7800', "nouveau": '6682', "libelle": 'BGD ER RICH', "libelle_lie": 'ASSURANCES BELFADIL SARL', "region": 'Centre Oriental'},
+]
+CODES_AGENCE_FILE = "mapping_codes_agence.json"
+
+
+def load_mapping_codes_agence_from_file():
+    """Charge le mapping ancien -> nouveau depuis le JSON persistant."""
+    try:
+        if os.path.exists(CODES_AGENCE_FILE):
+            with open(CODES_AGENCE_FILE, "r", encoding="utf-8") as f:
+                donnees = json.load(f)
+            if isinstance(donnees, list):
+                return donnees
+    except Exception as e:
+        print(f"load codes agence error: {e}")
+    return [dict(row) for row in CODES_AGENCE_ANCIEN_NOUVEAU_DEFAULT]
+
+
+def save_mapping_codes_agence_to_file(rows):
+    """Sauvegarde le mapping ancien -> nouveau dans le JSON persistant."""
+    try:
+        with open(CODES_AGENCE_FILE, "w", encoding="utf-8") as f:
+            json.dump(rows, f, ensure_ascii=False, indent=2)
+        return True
+    except Exception as e:
+        print(f"save codes agence error: {e}")
+        return False
+
+
+def get_mapping_codes_agence_rows():
+    """Lignes du mapping (session_state > fichier > défaut)."""
+    try:
+        if "mapping_codes_agence" in st.session_state:
+            return st.session_state["mapping_codes_agence"]
+    except Exception:
+        pass
+    rows = load_mapping_codes_agence_from_file()
+    try:
+        st.session_state["mapping_codes_agence"] = rows
+    except Exception:
+        pass
+    return rows
+
+
+def get_mapping_codes_agence():
+    """Dict {code ancien: code nouveau} depuis le mapping éditable."""
+    mapping = {}
+    for row in get_mapping_codes_agence_rows():
+        ancien = re.sub(r"\D", "", str(row.get("ancien") or ""))
+        nouveau = re.sub(r"\D", "", str(row.get("nouveau") or ""))
+        if len(ancien) >= 4 and len(nouveau) >= 4:
+            mapping[ancien[-4:]] = nouveau[-4:]
+    return mapping
+
+
+def codes_detectes_dans_df(df):
+    """Codes agence à 4 chiffres présents dans le fichier (police, intermediaire, colonnes dédiées)."""
+    codes = set()
+    if df is None:
+        return codes
+    try:
+        for col in df.columns:
+            try:
+                clean = nettoyer_colonne_agence(col)
+            except Exception:
+                clean = str(col).lower()
+            low = str(col).lower()
+            est_police = "police" in clean
+            est_inter = (
+                "intermediaire" in clean or "intermediair" in clean
+                or "interm" in clean or clean in ("agence", "interm")
+            )
+            est_dedie = any(
+                mot in clean for mot in ("ancien", "nouveau", "nouv", "old", "new", "code")
+            )
+            if not (est_police or est_inter or est_dedie):
+                continue
+            for val in df[col].dropna().head(100):
+                chaine = str(val).strip()
+                if not chaine or chaine.upper() in ("NA", "NAN", "NONE"):
+                    continue
+                if "E+" in chaine.upper():
+                    continue
+                match = re.search(r"(\d{4})", chaine)
+                if match:
+                    codes.add(match.group(1)[:4])
+    except Exception:
+        pass
+    return codes
+
+
+def verifier_mapping_codes_agence(df):
+    """Vérifie la paire ancien/nouveau dans une même liste.
+
+    Retourne (statut, nouveau_code, message) :
+      - "pair"       : les deux codes sont présents -> remplacement autorisé
+      - "incomplet"  : un seul des deux codes est présent -> aucun remplacement
+      - "aucun"      : aucune paire du mapping ne correspond
+    """
+    mapping = get_mapping_codes_agence()
+    if not mapping:
+        return "aucun", None, ""
+    codes = codes_detectes_dans_df(df)
+    if not codes:
+        return "aucun", None, ""
+    for ancien, nouveau in mapping.items():
+        present_ancien = ancien in codes
+        present_nouveau = nouveau in codes
+        if present_ancien and present_nouveau:
+            return (
+                "pair",
+                nouveau,
+                f"Codes ancien {ancien} et nouveau {nouveau} présents dans la liste "
+                "→ remplacement autorisé.",
+            )
+        if present_ancien != present_nouveau:
+            present = ancien if present_ancien else nouveau
+            absent = nouveau if present_ancien else ancien
+            return (
+                "incomplet",
+                None,
+                f"N° police non trouvé — code {present} présent mais "
+                f"{absent} absent de la liste : aucun remplacement appliqué.",
+            )
+    return "aucun", None, ""
 
 
 def app_traitement_agence():
@@ -3983,6 +4148,27 @@ def app_traitement_agence():
                     _double, _nouveau_code, _double_details = analyser_double_code_agence(df)
                 except:
                     pass
+
+                # Mapping officiel ancien -> nouveau (éditable dans l'onglet RMA) :
+                # - paire complète (ancien + nouveau) => remplacement autorisé
+                # - paire incomplète                  => aucun changement + note dans le rapport
+                _mapping_statut = "aucun"
+                _mapping_code = None
+                _note_police = None
+                try:
+                    _mapping_statut, _mapping_code, _note_police = verifier_mapping_codes_agence(df)
+                except Exception:
+                    pass
+                if _mapping_statut == "incomplet":
+                    _double, _nouveau_code, _double_details = False, None, {}
+                elif _mapping_statut == "pair" and _mapping_code:
+                    _double = True
+                    _nouveau_code = _mapping_code
+                    _double_details = {
+                        "source": "mapping-ancien-nouveau",
+                        "note": _note_police or "",
+                    }
+
                 if _double and _nouveau_code:
                     # Forcer le nouveau code pour generation + detection agence si besoin
                     code_base = _nouveau_code
@@ -4007,7 +4193,10 @@ def app_traitement_agence():
                     'code_base_effectif': code_base,
                     'double_code': _double,
                     'nouveau_code': _nouveau_code,
-                    'double_details': _double_details
+                    'double_details': _double_details,
+                    'note_police': (
+                        _note_police if _mapping_statut == "incomplet" else None
+                    ),
                 })
             except Exception as e:
                 fichiers_info.append({
@@ -4024,7 +4213,8 @@ def app_traitement_agence():
                     'code_base_effectif': None,
                     'double_code': False,
                     'nouveau_code': None,
-                    'double_details': {}
+                    'double_details': {},
+                    'note_police': None,
                 })
         detectes = [f for f in fichiers_info if f['detecte']]
         non_detectes = [f for f in fichiers_info if not f['detecte']]
@@ -4079,7 +4269,9 @@ def app_traitement_agence():
                     st.markdown("---")
         # === N° Police : conserver si déjà correct, régénérer si scientifique/vide, ou TOUT si double code ancien+nouveau ===
         st.markdown("### 🔢 N° Police — conservation si déjà correct, génération si scientifique / double code")
-        st.caption(f"Si N° Police déjà correct → conservé. Si scientifique (5,86E+14) / vide → régénéré. Si 2 codes agence (ancien+nouveau) → nouveau code + régénération totale dès 00001.")
+        st.caption("Si N° Police déjà correct → conservé. Si scientifique (5,86E+14) / vide → régénéré. "
+                   "Ancien + nouveau codes présents dans la même liste (mapping ci-dessous) → nouveau code + régénération totale dès 00001. "
+                   "Si un seul des deux codes est présent → aucun remplacement, note « N° police non trouvé » dans le rapport.")
         mois_courant = datetime.now().strftime('%m')
         annee_courante = datetime.now().strftime('%Y')
         st.info(f"📅 Mois/Année en cours pour génération : **{mois_courant}/{annee_courante}**")
@@ -4164,7 +4356,17 @@ def app_traitement_agence():
                                     _auto_force = True
                     except:
                         pass
-                    if _auto_force and _auto_nouveau:
+                    if f.get('note_police'):
+                        # Paire ancien/nouveau incomplète dans le mapping officiel :
+                        # aucun remplacement, aucun forçage, simple conservation des N° valides.
+                        st.markdown(
+                            f"**📄 {f['nom_fichier']}** — ⚠️ {f['note_police']}"
+                        )
+                        st.caption("Aucun remplacement ancien → nouveau appliqué.")
+                        f['nb_a_regenerer'] = _nb_invalid_auto
+                        f['nb_deja_ok'] = _nb_ok_auto
+                        f['force_regenerer'] = False
+                    elif _auto_force and _auto_nouveau:
                         st.markdown(f"**📄 {f['nom_fichier']}** — *{f.get('nom_agence') or 'Agence non définie'}* — 🔀 Ancien code absent du mapping jdid → nouveau **{_auto_nouveau}**, régénération totale automatique dès 00001")
                         f['code_base'] = _auto_nouveau
                         f['code_base_effectif'] = _auto_nouveau
@@ -4653,6 +4855,179 @@ def app_traitement_agence():
 
         st.markdown("**📂 Formats supportés traitement :** Excel (.xlsx), Excel ancien (.xls), CSV / TSV, Fichiers texte déguisés")
         st.caption("Version 11.0 | Traitement Agence — Mapping dynamique persistant (mapping_agences.json)")
+
+    # === Mapping codes agence ancien -> nouveau (utilisé pour N° Police) ===
+    st.markdown("---")
+    with st.expander("🔁 Mapping codes agence — ancien → nouveau (N° Police)", expanded=False):
+        st.caption(
+            "Remplacement ancien → nouveau uniquement si les **deux** codes sont présents "
+            "dans la même liste. Sinon : aucun changement et motif « N° police non trouvé » "
+            "dans le rapport. Tu peux importer une version mise à jour ou modifier la table ci-dessous."
+        )
+        _rows_codes = get_mapping_codes_agence_rows()
+        _df_codes = pd.DataFrame(
+            [
+                {
+                    "Code ancien": str(r.get("ancien", "")),
+                    "Code lié": str(r.get("nouveau", "")),
+                    "Libellé": str(r.get("libelle", "")),
+                    "Libellé lié": str(r.get("libelle_lie", "")),
+                    "Région": str(r.get("region", "")),
+                }
+                for r in _rows_codes
+            ]
+        )
+        _col_up_codes, _col_exp_codes = st.columns(2)
+        with _col_up_codes:
+            _up_codes = st.file_uploader(
+                "📁 Importer une version mise à jour",
+                type=["xlsx", "xls", "csv"],
+                key="codes_agence_mapping_upload",
+                help="Colonnes attendues : Code ancien | Code lié (les autres colonnes sont optionnelles)",
+            )
+        with _col_exp_codes:
+            _buf_codes = BytesIO()
+            with pd.ExcelWriter(_buf_codes, engine="xlsxwriter") as _writer_codes:
+                _df_codes.to_excel(_writer_codes, index=False, sheet_name="codes_agence")
+            _buf_codes.seek(0)
+            st.download_button(
+                "📥 Exporter le mapping (Excel)",
+                data=_buf_codes.getvalue(),
+                file_name="les_2_codes_agence.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key="codes_agence_export",
+            )
+
+        if _up_codes is not None:
+            try:
+                if str(_up_codes.name).lower().endswith(".csv"):
+                    try:
+                        _txt_codes = _up_codes.getvalue().decode("utf-8")
+                    except Exception:
+                        _txt_codes = _up_codes.getvalue().decode("latin-1")
+                    _premiere_codes = _txt_codes.split("\n")[0]
+                    _sep_codes = (
+                        ";" if ";" in _premiere_codes
+                        else ("," if "," in _premiere_codes else "\t")
+                    )
+                    _df_import_codes = pd.read_csv(
+                        StringIO(_txt_codes), dtype=str, sep=_sep_codes
+                    )
+                else:
+                    _df_import_codes = pd.read_excel(
+                        BytesIO(_up_codes.getvalue()), dtype=str
+                    )
+                _df_import_codes.columns = [
+                    str(c).strip() for c in _df_import_codes.columns
+                ]
+                _norm_cols_codes = {
+                    nettoyer_colonne_agence(c): c for c in _df_import_codes.columns
+                }
+                _c_ancien = (
+                    _norm_cols_codes.get("code ancien")
+                    or _norm_cols_codes.get("ancien")
+                )
+                _c_nouveau = (
+                    _norm_cols_codes.get("code lie")
+                    or _norm_cols_codes.get("nouveau")
+                )
+                if _c_ancien is None or _c_nouveau is None:
+                    st.error(
+                        "Colonnes « Code ancien » et « Code lié » introuvables "
+                        "dans le fichier importé."
+                    )
+                else:
+                    _lignes_import = []
+                    for _, _r in _df_import_codes.iterrows():
+                        _a = re.sub(r"\D", "", str(_r.get(_c_ancien) or ""))
+                        _n = re.sub(r"\D", "", str(_r.get(_c_nouveau) or ""))
+                        if len(_a) < 4 or len(_n) < 4:
+                            continue
+                        _lignes_import.append(
+                            {
+                                "ancien": _a[-4:],
+                                "nouveau": _n[-4:],
+                                "libelle": str(
+                                    _r.get(_norm_cols_codes.get("libelle", ""), "") or ""
+                                ),
+                                "libelle_lie": str(
+                                    _r.get(_norm_cols_codes.get("libelle lie", ""), "") or ""
+                                ),
+                                "region": str(
+                                    _r.get(_norm_cols_codes.get("region", ""), "") or ""
+                                ),
+                            }
+                        )
+                    if _lignes_import:
+                        st.session_state["mapping_codes_agence"] = _lignes_import
+                        save_mapping_codes_agence_to_file(_lignes_import)
+                        st.success(
+                            f"✅ {len(_lignes_import)} paire(s) importée(s) et enregistrée(s)."
+                        )
+                        st.rerun()
+                    else:
+                        st.error("Aucune paire valide trouvée dans le fichier importé.")
+            except Exception as _e:
+                st.error(f"Erreur lors de l'import du mapping : {_e}")
+
+        _signature_codes = hashlib.md5(
+            json.dumps(
+                _df_codes.to_dict("records"), ensure_ascii=False, sort_keys=True
+            ).encode("utf-8")
+        ).hexdigest()[:8]
+        _df_edite_codes = st.data_editor(
+            _df_codes,
+            key=f"codes_agence_editor_{_signature_codes}",
+            num_rows="dynamic",
+            hide_index=True,
+            use_container_width=True,
+            column_config={
+                "Code ancien": st.column_config.TextColumn("Code ancien"),
+                "Code lié": st.column_config.TextColumn("Code lié"),
+                "Libellé": st.column_config.TextColumn("Libellé"),
+                "Libellé lié": st.column_config.TextColumn("Libellé lié"),
+                "Région": st.column_config.TextColumn("Région"),
+            },
+        )
+        _c_save_codes, _c_reset_codes = st.columns(2)
+        with _c_save_codes:
+            if st.button(
+                "💾 Enregistrer les modifications",
+                key="codes_agence_save",
+                type="primary",
+                use_container_width=True,
+            ):
+                _lignes_save = []
+                for _, _r in _df_edite_codes.iterrows():
+                    _a = re.sub(r"\D", "", str(_r.get("Code ancien") or ""))
+                    _n = re.sub(r"\D", "", str(_r.get("Code lié") or ""))
+                    if len(_a) < 4 or len(_n) < 4:
+                        continue
+                    _lignes_save.append(
+                        {
+                            "ancien": _a[-4:],
+                            "nouveau": _n[-4:],
+                            "libelle": str(_r.get("Libellé") or ""),
+                            "libelle_lie": str(_r.get("Libellé lié") or ""),
+                            "region": str(_r.get("Région") or ""),
+                        }
+                    )
+                st.session_state["mapping_codes_agence"] = _lignes_save
+                save_mapping_codes_agence_to_file(_lignes_save)
+                st.success(f"✅ {len(_lignes_save)} paire(s) enregistrée(s).")
+                st.rerun()
+        with _c_reset_codes:
+            if st.button(
+                "🔄 Restaurer le mapping d'origine",
+                key="codes_agence_reset",
+                use_container_width=True,
+            ):
+                _defaut = [dict(r) for r in CODES_AGENCE_ANCIEN_NOUVEAU_DEFAULT]
+                st.session_state["mapping_codes_agence"] = _defaut
+                save_mapping_codes_agence_to_file(_defaut)
+                st.success(f"Mapping d'origine restauré ({len(_defaut)} paires).")
+                st.rerun()
+        st.caption(f"**{len(get_mapping_codes_agence())}** paire(s) active(s).")
 
 
 # ==============================
